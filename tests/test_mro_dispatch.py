@@ -147,3 +147,39 @@ def test_unannotated_override_suppresses_inherited_handler() -> None:
     kinds.dispatch_sync(ast.Pass())
 
     assert kinds.seen == ["AST"]
+
+
+def test_handler_declarations_resolve_lazily_and_per_subclass() -> None:
+    class BaseConsumer(MroDispatch):
+        @handles(ast.stmt)
+        def on_stmt(self, node: ast.stmt) -> None:
+            pass
+
+    assert "_own_handler_declarations" not in BaseConsumer.__dict__
+    assert "_handler_names" not in BaseConsumer.__dict__
+
+    assert BaseConsumer._handler_declarations == (("on_stmt", (ast.stmt,)),)
+    assert BaseConsumer()._handler_declarations == (("on_stmt", (ast.stmt,)),)
+    assert "_own_handler_declarations" in BaseConsumer.__dict__
+
+    class ChildConsumer(BaseConsumer):
+        @handles(ast.Return)
+        def on_return(self, node: ast.Return) -> None:
+            pass
+
+    assert "_own_handler_declarations" not in ChildConsumer.__dict__
+    assert ChildConsumer._handler_declarations == (
+        ("on_return", (ast.Return,)),
+        ("on_stmt", (ast.stmt,)),
+    )
+    assert BaseConsumer._handler_declarations == (("on_stmt", (ast.stmt,)),)
+    assert ChildConsumer.resolved_handler_names(ast.Return) == ("on_return", "on_stmt")
+    assert BaseConsumer.resolved_handler_names(ast.Return) == ("on_stmt",)
+
+    class SilentChild(BaseConsumer):
+        def on_stmt(self, node: ast.stmt) -> None:
+            pass
+
+    assert SilentChild._handler_declarations == ()
+    assert SilentChild.resolved_handler_names(ast.Return) == ()
+
