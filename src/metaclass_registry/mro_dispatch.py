@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
+from functools import cached_property
 from typing import Any, ClassVar, TypeVar
 
 Handler = TypeVar("Handler", bound=Callable[..., Any])
@@ -19,33 +20,40 @@ def handles(*classes: type) -> Callable[[Handler], Handler]:
     return decorate
 
 
-class _HandlerDeclarations:
-    """Resolve effective @handles declarations lazily, once per consumer class."""
+Declarations = tuple[tuple[str, tuple[type, ...]], ...]
 
-    def __get__(
-        self,
-        instance: object,
-        owner: type[MroDispatch],
-    ) -> tuple[tuple[str, tuple[type, ...]], ...]:
-        cached: tuple[tuple[str, tuple[type, ...]], ...] | None = owner.__dict__.get(
-            "_own_handler_declarations"
-        )
-        if cached is not None:
-            return cached
+
+class ResolvedHandlers:
+    """One consumer class's resolved declarations, filled on first use.
+
+    Resolving walks ``vars()`` of every ancestor, so nothing may be written into a class
+    while another thread can be walking it. Each class gets its holder when it is created,
+    before anything can walk it; after that only the holder's own fields change."""
+
+    def __init__(self, owner: type[MroDispatch]) -> None:
+        self.owner = owner
+
+    @cached_property
+    def declarations(self) -> Declarations:
         # Select effective declarations once, including unannotated overrides
         # which suppress an inherited handler. Keep names rather than bound
         # methods: each invocation still borrows its own instance's behavior.
         methods: dict[str, Any] = {}
-        for ancestor in owner.__mro__:
+        for ancestor in self.owner.__mro__:
             for name, method in vars(ancestor).items():
                 methods.setdefault(name, method)
-        declarations = tuple(
+        return tuple(
             (name, classes)
             for name, method in methods.items()
             if (classes := getattr(method, "__handled_classes__", ()))
         )
-        owner._own_handler_declarations = declarations
-        return declarations
+
+
+class _HandlerDeclarations:
+    """Resolve effective @handles declarations lazily, once per consumer class."""
+
+    def __get__(self, instance: object, owner: type[MroDispatch]) -> Declarations:
+        return owner._resolved.declarations
 
 
 class MroDispatch:
@@ -58,10 +66,14 @@ class MroDispatch:
     """
 
     _handler_declarations = _HandlerDeclarations()
-    _own_handler_declarations: ClassVar[tuple[tuple[str, tuple[type, ...]], ...]]
-    _handler_names: ClassVar[dict[type, tuple[str, ...]]] = {}
-    _handler_names_owner: ClassVar[type | None] = None
+    _resolved: ClassVar[ResolvedHandlers]
+    _handler_names: ClassVar[dict[type, tuple[str, ...]]]
     DISCARD: ClassVar[object] = object()
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._resolved = ResolvedHandlers(cls)
+        cls._handler_names = {}
 
     @classmethod
     def handler_names_for(cls, value_type: type) -> Iterator[str]:
@@ -75,9 +87,6 @@ class MroDispatch:
         The consumer's declarations and the value type's MRO are both fixed when their
         classes are created, so the pair is resolved once and every dispatch reads it.
         """
-        if cls._handler_names_owner is not cls:
-            cls._handler_names = {}
-            cls._handler_names_owner = cls
         cache = cls._handler_names
         try:
             return cache[value_type]
@@ -146,3 +155,7 @@ class MroDispatch:
         if type(replacement) is not type(value):
             raise TypeError("A dispatch replacement must preserve event identity")
         return replacement
+
+
+MroDispatch._resolved = ResolvedHandlers(MroDispatch)
+MroDispatch._handler_names = {}
