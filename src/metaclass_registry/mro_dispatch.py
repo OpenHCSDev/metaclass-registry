@@ -6,6 +6,8 @@ from collections.abc import Callable, Iterable, Iterator
 from functools import cached_property
 from typing import Any, ClassVar, TypeVar
 
+from metaclass_registry.own_declarations import own_namespace
+
 Handler = TypeVar("Handler", bound=Callable[..., Any])
 Value = TypeVar("Value")
 
@@ -26,9 +28,9 @@ Declarations = tuple[tuple[str, tuple[type, ...]], ...]
 class ResolvedHandlers:
     """One consumer class's resolved declarations, filled on first use.
 
-    Resolving walks ``vars()`` of every ancestor, so nothing may be written into a class
-    while another thread can be walking it. Each class gets its holder when it is created,
-    before anything can walk it; after that only the holder's own fields change."""
+    Each class gets its holder when it is created, so resolving writes nothing into the
+    classes it walks; it reads each ancestor's namespace as one copy, so another thread
+    writing a class meanwhile cannot break the walk."""
 
     def __init__(self, owner: type[MroDispatch]) -> None:
         self.owner = owner
@@ -40,7 +42,7 @@ class ResolvedHandlers:
         # methods: each invocation still borrows its own instance's behavior.
         methods: dict[str, Any] = {}
         for ancestor in self.owner.__mro__:
-            for name, method in vars(ancestor).items():
+            for name, method in own_namespace(ancestor).items():
                 methods.setdefault(name, method)
         return tuple(
             (name, classes)
