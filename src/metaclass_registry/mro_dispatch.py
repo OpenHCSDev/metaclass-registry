@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any, ClassVar, TypeVar
+from weakref import WeakKeyDictionary
 
 Handler = TypeVar("Handler", bound=Callable[..., Any])
 Value = TypeVar("Value")
@@ -19,19 +20,23 @@ def handles(*classes: type) -> Callable[[Handler], Handler]:
     return decorate
 
 
+Declarations = tuple[tuple[str, tuple[type, ...]], ...]
+
+# Each consumer's resolved declarations and handler names. They live here, never on the
+# classes: resolving walks ``vars()`` of every ancestor, and a cache written into a class
+# while another thread walks it raises "dictionary changed size during iteration".
+_DECLARATIONS: WeakKeyDictionary[type, Declarations] = WeakKeyDictionary()
+_HANDLER_NAMES: WeakKeyDictionary[type, dict[type, tuple[str, ...]]] = WeakKeyDictionary()
+
+
 class _HandlerDeclarations:
     """Resolve effective @handles declarations lazily, once per consumer class."""
 
-    def __get__(
-        self,
-        instance: object,
-        owner: type[MroDispatch],
-    ) -> tuple[tuple[str, tuple[type, ...]], ...]:
-        cached: tuple[tuple[str, tuple[type, ...]], ...] | None = owner.__dict__.get(
-            "_own_handler_declarations"
-        )
-        if cached is not None:
-            return cached
+    def __get__(self, instance: object, owner: type[MroDispatch]) -> Declarations:
+        try:
+            return _DECLARATIONS[owner]
+        except KeyError:
+            pass
         # Select effective declarations once, including unannotated overrides
         # which suppress an inherited handler. Keep names rather than bound
         # methods: each invocation still borrows its own instance's behavior.
@@ -44,8 +49,7 @@ class _HandlerDeclarations:
             for name, method in methods.items()
             if (classes := getattr(method, "__handled_classes__", ()))
         )
-        owner._own_handler_declarations = declarations
-        return declarations
+        return _DECLARATIONS.setdefault(owner, declarations)
 
 
 class MroDispatch:
@@ -58,9 +62,6 @@ class MroDispatch:
     """
 
     _handler_declarations = _HandlerDeclarations()
-    _own_handler_declarations: ClassVar[tuple[tuple[str, tuple[type, ...]], ...]]
-    _handler_names: ClassVar[dict[type, tuple[str, ...]]] = {}
-    _handler_names_owner: ClassVar[type | None] = None
     DISCARD: ClassVar[object] = object()
 
     @classmethod
@@ -75,10 +76,7 @@ class MroDispatch:
         The consumer's declarations and the value type's MRO are both fixed when their
         classes are created, so the pair is resolved once and every dispatch reads it.
         """
-        if cls._handler_names_owner is not cls:
-            cls._handler_names = {}
-            cls._handler_names_owner = cls
-        cache = cls._handler_names
+        cache = _HANDLER_NAMES.setdefault(cls, {})
         try:
             return cache[value_type]
         except KeyError:

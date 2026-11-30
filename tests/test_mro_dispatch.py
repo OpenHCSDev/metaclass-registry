@@ -1,10 +1,11 @@
 """Behaviour of class-owned handlers composed along the value's MRO."""
 
 import ast
+import threading
 import asyncio
 from typing import Any
 
-from metaclass_registry.mro_dispatch import MroDispatch, handles
+from metaclass_registry.mro_dispatch import _DECLARATIONS, _HANDLER_NAMES, MroDispatch, handles
 
 
 class NodeKinds(MroDispatch):
@@ -155,19 +156,19 @@ def test_handler_declarations_resolve_lazily_and_per_subclass() -> None:
         def on_stmt(self, node: ast.stmt) -> None:
             pass
 
-    assert "_own_handler_declarations" not in BaseConsumer.__dict__
-    assert "_handler_names" not in BaseConsumer.__dict__
+    assert BaseConsumer not in _DECLARATIONS
+    assert BaseConsumer not in _HANDLER_NAMES
 
     assert BaseConsumer._handler_declarations == (("on_stmt", (ast.stmt,)),)
     assert BaseConsumer()._handler_declarations == (("on_stmt", (ast.stmt,)),)
-    assert "_own_handler_declarations" in BaseConsumer.__dict__
+    assert BaseConsumer in _DECLARATIONS
 
     class ChildConsumer(BaseConsumer):
         @handles(ast.Return)
         def on_return(self, node: ast.Return) -> None:
             pass
 
-    assert "_own_handler_declarations" not in ChildConsumer.__dict__
+    assert ChildConsumer not in _DECLARATIONS
     assert ChildConsumer._handler_declarations == (
         ("on_return", (ast.Return,)),
         ("on_stmt", (ast.stmt,)),
@@ -183,3 +184,58 @@ def test_handler_declarations_resolve_lazily_and_per_subclass() -> None:
     assert SilentChild._handler_declarations == ()
     assert SilentChild.resolved_handler_names(ast.Return) == ()
 
+
+
+def test_dispatch_writes_nothing_into_any_class() -> None:
+    """Resolving walks every ancestor's ``vars()``; a cache written into a class while another
+    thread walks it raises "dictionary changed size during iteration"."""
+
+    class BaseConsumer(MroDispatch):
+        @handles(ast.stmt)
+        def on_stmt(self, node: ast.stmt) -> None:
+            pass
+
+    class ChildConsumer(BaseConsumer):
+        @handles(ast.Return)
+        def on_return(self, node: ast.Return) -> None:
+            pass
+
+    before = {cls: dict(vars(cls)) for cls in ChildConsumer.__mro__}
+    ChildConsumer().dispatch_sync(ast.Return())
+    BaseConsumer().dispatch_sync(ast.Pass())
+    assert {cls: dict(vars(cls)) for cls in ChildConsumer.__mro__} == before
+
+
+def test_first_resolutions_on_many_threads_agree() -> None:
+    """A fresh process resolves its consumers on whichever threads decode first."""
+    consumers = []
+    for index in range(50):
+        class Base(MroDispatch):
+            @handles(ast.stmt)
+            def on_stmt(self, node: ast.stmt) -> None:
+                pass
+
+        class Child(Base):
+            @handles(ast.Return)
+            def on_return(self, node: ast.Return) -> None:
+                pass
+
+        consumers.append((Base, Child))
+    start = threading.Barrier(8)
+    failures: list[BaseException] = []
+
+    def resolve() -> None:
+        start.wait()
+        try:
+            for base, child in consumers:
+                assert child.resolved_handler_names(ast.Return) == ("on_return", "on_stmt")
+                assert base.resolved_handler_names(ast.Return) == ("on_stmt",)
+        except BaseException as error:
+            failures.append(error)
+
+    workers = [threading.Thread(target=resolve) for _ in range(8)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert failures == []
