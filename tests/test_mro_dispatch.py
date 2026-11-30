@@ -5,7 +5,7 @@ import threading
 import asyncio
 from typing import Any
 
-from metaclass_registry.mro_dispatch import _DECLARATIONS, _HANDLER_NAMES, MroDispatch, handles
+from metaclass_registry.mro_dispatch import MroDispatch, handles
 
 
 class NodeKinds(MroDispatch):
@@ -156,19 +156,19 @@ def test_handler_declarations_resolve_lazily_and_per_subclass() -> None:
         def on_stmt(self, node: ast.stmt) -> None:
             pass
 
-    assert BaseConsumer not in _DECLARATIONS
-    assert BaseConsumer not in _HANDLER_NAMES
+    assert "declarations" not in vars(BaseConsumer._resolved)
+    assert BaseConsumer._handler_names == {}
 
     assert BaseConsumer._handler_declarations == (("on_stmt", (ast.stmt,)),)
     assert BaseConsumer()._handler_declarations == (("on_stmt", (ast.stmt,)),)
-    assert BaseConsumer in _DECLARATIONS
+    assert "declarations" in vars(BaseConsumer._resolved)
 
     class ChildConsumer(BaseConsumer):
         @handles(ast.Return)
         def on_return(self, node: ast.Return) -> None:
             pass
 
-    assert ChildConsumer not in _DECLARATIONS
+    assert "declarations" not in vars(ChildConsumer._resolved)
     assert ChildConsumer._handler_declarations == (
         ("on_return", (ast.Return,)),
         ("on_stmt", (ast.stmt,)),
