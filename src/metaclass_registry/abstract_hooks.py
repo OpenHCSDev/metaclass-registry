@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from metaclass_registry.own_declarations import own_namespace
+
 
 class AbstractHooksMeta(type):
     """A class whose MRO declares an abstract method it still resolves can't be built.
@@ -21,7 +23,7 @@ class AbstractHooksMeta(type):
         cls.__abstractmethods__ = frozenset(
             member
             for base in cls.__mro__
-            for member, value in vars(base).items()
+            for member, value in own_namespace(base).items()
             if getattr(value, "__isabstractmethod__", False)
             and getattr(getattr(cls, member, None), "__isabstractmethod__", False)
         )

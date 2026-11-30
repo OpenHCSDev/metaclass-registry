@@ -4,6 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 
+_ABSENT = object()
+
+
+def own_namespace(cls: type) -> dict[str, object]:
+    """What ``cls`` declares in its own body, read in one step.
+
+    Any thread can write a class's namespace at any time (CPython 3.14 adds
+    ``__annotations_cache__`` on the first read of ``__annotations__``), and a walk over the
+    live namespace then raises "dictionary changed size during iteration". Copying it is one
+    C-level step, so every walk reads this copy instead."""
+    return vars(cls).copy()
+
 
 class OwnDeclarations:
     """A class reads what each of its bases declared for itself under one attribute name.
@@ -17,8 +29,8 @@ class OwnDeclarations:
         """Each base, in MRO order unless ``bases`` gives another order or scope, with the
         value it declares in its own body; bases that declare nothing are skipped."""
         for base in cls.__mro__ if bases is None else bases:
-            if name in base.__dict__:
-                yield base, base.__dict__[name]
+            if (declared := vars(base).get(name, _ABSENT)) is not _ABSENT:
+                yield base, declared
 
     @classmethod
     def declared_items(cls, name: str, bases: Iterable[type] | None = None) -> Iterator[object]:
@@ -30,7 +42,7 @@ class OwnDeclarations:
     def declared_of[Kind](cls, kind: type[Kind], bases: Iterable[type] | None = None) -> Iterator[Kind]:
         """Every value of ``kind`` each base declares in its own body, in that order."""
         for base in cls.__mro__ if bases is None else bases:
-            for value in base.__dict__.values():
+            for value in own_namespace(base).values():
                 if isinstance(value, kind):
                     yield value
 
