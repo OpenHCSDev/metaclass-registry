@@ -377,15 +377,20 @@ class LazyDiscoveryDict(dict[RegistryKey, Any]):
         if not self._has_discovery_configuration():
             return
         config = cast(RegistryConfig, self._config)
-        if config.discovery_recursive or config.discovery_function:
-            raise ValueError("Selected discovery requires the flat discovery owner")
+        if config.discovery_function:
+            raise ValueError("Selected discovery requires a built-in discovery owner")
         with self._discovery_lock:
             if self._discovered:
                 return
             paths = self._scope_paths()
             if paths is None:
                 return
-            discover_registry_classes(
+            discover = (
+                discover_registry_classes_recursive
+                if config.discovery_recursive
+                else discover_registry_classes
+            )
+            discover(
                 paths,
                 f"{config.discovery_package}.",
                 cast(type, self._base_class),

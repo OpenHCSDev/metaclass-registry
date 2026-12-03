@@ -160,6 +160,7 @@ def discover_registry_classes_recursive(
     base_class: type,
     exclude_modules: set[str] | None = None,
     validation_func: Callable[[type], bool] | None = None,
+    module_filter: Callable[[str], bool] | None = None,
 ) -> list[type]:
     """
     Recursive version of discover_registry_classes that walks entire package tree.
@@ -209,6 +210,9 @@ def discover_registry_classes_recursive(
         # Skip excluded modules
         if any(excluded in modname for excluded in exclude_modules):
             logger.debug(f"Skipping excluded module: {modname}")
+            continue
+
+        if module_filter is not None and not module_filter(modname):
             continue
 
         module = import_module_preserving_root_logging(modname)

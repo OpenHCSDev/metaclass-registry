@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from typing import TypeVar
 
 _ABSENT = object()
+_Kind = TypeVar("_Kind")
 
 
 def own_namespace(cls: type) -> dict[str, object]:
@@ -39,7 +41,9 @@ class OwnDeclarations:
             yield from declared
 
     @classmethod
-    def declared_of[Kind](cls, kind: type[Kind], bases: Iterable[type] | None = None) -> Iterator[Kind]:
+    def declared_of(
+        cls, kind: type[_Kind], bases: Iterable[type] | None = None
+    ) -> Iterator[_Kind]:
         """Every value of ``kind`` each base declares in its own body, in that order."""
         for base in cls.__mro__ if bases is None else bases:
             for value in own_namespace(base).values():
