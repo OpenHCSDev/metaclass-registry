@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-import tomllib
 from packaging.specifiers import SpecifierSet
 
 from metaclass_registry.class_fact import ClassFact
@@ -19,8 +19,10 @@ from metaclass_registry.declared_family import (
 
 def test_package_supports_python_310_and_avoids_pep695_syntax() -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
-    specifier = SpecifierSet(pyproject["project"]["requires-python"])
+    pyproject_text = (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'^requires-python\s*=\s*"([^"]+)"', pyproject_text, re.MULTILINE)
+    assert match is not None
+    specifier = SpecifierSet(match.group(1))
     assert specifier.contains("3.10.0")
     assert specifier.contains("3.11.0")
     assert specifier.contains("3.12.0")
