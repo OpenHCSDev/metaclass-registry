@@ -7,6 +7,7 @@ registration with lazy discovery, caching, and zero boilerplate.
 
 __version__ = "0.5.3"
 
+from .abstract_hooks import AbstractHooksMeta
 from .cache import RegistryCacheManager
 from .core import (
     PRIMARY_KEY,
@@ -37,7 +38,6 @@ from .exceptions import (
     DuplicateRegistryKeyError,
     RegistryError,
 )
-from .abstract_hooks import AbstractHooksMeta
 from .mro_dispatch import MroDispatch, handles
 
 __all__ = [

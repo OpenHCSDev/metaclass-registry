@@ -27,7 +27,9 @@ class OwnDeclarations:
     """
 
     @classmethod
-    def own_declarations(cls, name: str, bases: Iterable[type] | None = None) -> Iterator[tuple[type, object]]:
+    def own_declarations(
+        cls, name: str, bases: Iterable[type] | None = None
+    ) -> Iterator[tuple[type, object]]:
         """Each base, in MRO order unless ``bases`` gives another order or scope, with the
         value it declares in its own body; bases that declare nothing are skipped."""
         for base in cls.__mro__ if bases is None else bases:
@@ -38,12 +40,12 @@ class OwnDeclarations:
     def declared_items(cls, name: str, bases: Iterable[type] | None = None) -> Iterator[object]:
         """Every item of every base's own declared collection, in that order."""
         for _, declared in cls.own_declarations(name, bases):
+            if not isinstance(declared, Iterable):
+                raise TypeError(f"{name!r} declaration on {cls.__name__} must be iterable")
             yield from declared
 
     @classmethod
-    def declared_of(
-        cls, kind: type[_Kind], bases: Iterable[type] | None = None
-    ) -> Iterator[_Kind]:
+    def declared_of(cls, kind: type[_Kind], bases: Iterable[type] | None = None) -> Iterator[_Kind]:
         """Every value of ``kind`` each base declares in its own body, in that order."""
         for base in cls.__mro__ if bases is None else bases:
             for value in own_namespace(base).values():

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Generic, TypeVar
+
+_Owner = TypeVar("_Owner")
+_Value = TypeVar("_Value")
 
 
 class Declarations:
@@ -20,30 +23,30 @@ class Declarations:
 
 
 @dataclass(frozen=True)
-class DerivedFact[Value]:
+class DerivedFact(Generic[_Value]):
     generation: int
-    value: Value
+    value: _Value
 
     def current(self) -> bool:
         return self.generation == Declarations.generation
 
 
-class ClassFact[Owner, Value]:
+class ClassFact(Generic[_Owner, _Value]):
     """Read through the class or any instance. Each class derives its own value by passing
     itself to the wrapped function and stores it in its own ``__dict__``, so a subclass never
     reads its parent's, and the fact lives and dies with the class instead of in a cache beside
     it. A later declaration can change what a fact derives from, so the fact is derived again
     after one: production declares everything at import, before any read, and pays nothing."""
 
-    def __init__(self, derive: Callable[[type[Owner]], Value]) -> None:
+    def __init__(self, derive: Callable[[type[_Owner]], _Value]) -> None:
         self.derive = derive
         self.__doc__ = derive.__doc__
 
-    def __set_name__(self, owner: type[Owner], name: str) -> None:
+    def __set_name__(self, owner: type[_Owner], name: str) -> None:
         self.slot = f"_{name.lstrip('_')}_derived"
 
-    def __get__(self, instance: object, owner: type[Owner]) -> Value:
-        fact: DerivedFact[Value] | None = owner.__dict__.get(self.slot)
+    def __get__(self, instance: object, owner: type[_Owner]) -> _Value:
+        fact: DerivedFact[_Value] | None = owner.__dict__.get(self.slot)
         if fact is None or not fact.current():
             fact = DerivedFact(Declarations.generation, self.derive(owner))
             setattr(owner, self.slot, fact)
