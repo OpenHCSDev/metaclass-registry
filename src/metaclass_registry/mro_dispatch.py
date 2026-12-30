@@ -161,3 +161,43 @@ class MroDispatch:
 
 MroDispatch._resolved = ResolvedHandlers(MroDispatch)
 MroDispatch._handler_names = {}
+
+
+class ProjectedMroMeta(type):
+    """Metaclass for nominal carriers projecting ancestor MROs without injected members."""
+
+    def __init__(
+        cls,
+        name: str,
+        bases: tuple[type, ...],
+        namespace: dict[str, object],
+    ) -> None:
+        super().__init__(name, bases, namespace)
+        cls._projected_mro_cache: dict[tuple[type, ...], type] = {}
+
+    def project_mro(
+        cls,
+        ancestors: Iterable[type],
+        *,
+        name_suffix: str,
+    ) -> type:
+        """Return the unique empty-body C3 intersection of ``cls`` with minimal ``ancestors``."""
+        ordered = tuple(dict.fromkeys(ancestors))
+        minimal = tuple(
+            base
+            for base in ordered
+            if base not in cls.__mro__
+            and not any(other is not base and base in other.__mro__ for other in ordered)
+        )
+        if not minimal:
+            return cls
+        if minimal in cls._projected_mro_cache:
+            return cls._projected_mro_cache[minimal]
+        projected: type = super().__new__(
+            cls.__class__,
+            f"{cls.__name__}_{name_suffix}",
+            (cls, *minimal),
+            {},
+        )
+        cls._projected_mro_cache[minimal] = projected
+        return projected

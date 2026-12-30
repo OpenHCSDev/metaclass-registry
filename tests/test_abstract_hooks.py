@@ -59,3 +59,20 @@ def test_family_member_capability_mixin_owns_member_or_default() -> None:
     assert CodecRule.resolve_or_fallback("strict") is StrictCodecRule
     assert CodecRule.resolve_or_fallback("unrecognized") is FallbackCodecRule
     assert FallbackCodecRule.root_member() is FallbackCodecRule
+
+
+
+def test_projected_mro_meta_deduplicates_and_caches() -> None:
+    from metaclass_registry import ProjectedMroMeta
+
+    class BoundaryError(Exception, metaclass=ProjectedMroMeta):
+        pass
+
+    class CustomDomainError(ValueError):
+        pass
+
+    projected = BoundaryError.project_mro((CustomDomainError, ValueError), name_suffix="CustomDomainError")
+    assert issubclass(projected, BoundaryError)
+    assert issubclass(projected, CustomDomainError)
+    assert BoundaryError.project_mro((CustomDomainError,), name_suffix="CustomDomainError") is projected
+    assert BoundaryError.project_mro((Exception,), name_suffix="Exception") is BoundaryError
