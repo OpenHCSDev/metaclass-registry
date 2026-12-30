@@ -1,8 +1,8 @@
 """Behaviour of class-owned handlers composed along the value's MRO."""
 
 import ast
-import threading
 import asyncio
+import threading
 from typing import Any
 
 from metaclass_registry.mro_dispatch import MroDispatch, handles
@@ -185,7 +185,6 @@ def test_handler_declarations_resolve_lazily_and_per_subclass() -> None:
     assert SilentChild.resolved_handler_names(ast.Return) == ()
 
 
-
 def test_dispatch_writes_nothing_into_any_class() -> None:
     """Resolving walks every ancestor's ``vars()``; a cache written into a class while another
     thread walks it raises "dictionary changed size during iteration"."""
@@ -210,6 +209,7 @@ def test_first_resolutions_on_many_threads_agree() -> None:
     """A fresh process resolves its consumers on whichever threads decode first."""
     consumers = []
     for index in range(50):
+
         class Base(MroDispatch):
             @handles(ast.stmt)
             def on_stmt(self, node: ast.stmt) -> None:
@@ -239,3 +239,89 @@ def test_first_resolutions_on_many_threads_agree() -> None:
     for worker in workers:
         worker.join()
     assert failures == []
+
+
+def test_project_stateless_type_and_bound_c3_handlers() -> None:
+    from dataclasses import dataclass
+
+    class ExprValue(MroDispatch):
+        @handles(ast.Constant)
+        @staticmethod
+        def _const(node: ast.Constant) -> int:
+            return int(node.value) if isinstance(node.value, int) else 0
+
+        @handles(ast.UnaryOp)
+        @classmethod
+        def _unary(cls, node: ast.UnaryOp) -> int:
+            sign: int = cls.project(node.op)
+            operand: int = cls.project(node.operand)
+            return sign * operand
+
+        @handles(ast.UAdd)
+        @staticmethod
+        def _uadd(op: ast.UAdd) -> int:
+            del op
+            return 1
+
+        @handles(ast.USub)
+        @staticmethod
+        def _usub(op: ast.USub) -> int:
+            del op
+            return -1
+
+        @handles(ast.expr)
+        @staticmethod
+        def _other_expr(node: ast.expr) -> int:
+            del node
+            return 0
+
+    parsed = ast.parse("-42", mode="eval").body
+    assert ExprValue.project(parsed) == -42
+    assert ExprValue.project(ast.Name(id="x")) == 0
+    assert ExprValue.handler_for(ast.Constant) is ExprValue.handler_for(ast.Constant)
+
+    try:
+        tuple(ExprValue.project(item) for item in (object(),))
+    except LookupError as exc:
+        assert "ExprValue" in str(exc) and "object" in str(exc)
+    else:
+        raise AssertionError("unhandled MroDispatch.project subject did not raise LookupError")
+
+    try:
+        NodeKinds.handler_for(int)
+    except StopIteration:
+        pass
+    else:
+        raise AssertionError("unhandled MroDispatch.handler_for did not raise StopIteration")
+
+    @dataclass(frozen=True)
+    class ScaledExprValue(MroDispatch):
+        scale: int
+
+        @handles(ast.Constant)
+        def _const(self, node: ast.Constant) -> int:
+            return self.scale * (int(node.value) if isinstance(node.value, int) else 0)
+
+        @handles(ast.expr)
+        @staticmethod
+        def _fallback(node: ast.expr) -> int:
+            del node
+            return -1
+
+    scaled = ScaledExprValue(scale=3)
+    assert scaled.project_bound(ast.Constant(value=7)) == 21
+    assert scaled.project_bound(ast.Name(id="x")) == -1
+
+    class KindTag(MroDispatch):
+        @handles(ast.Return)
+        @staticmethod
+        def _ret(cls_type: type[ast.Return]) -> str:
+            return f"ret:{cls_type.__name__}"
+
+        @handles(ast.stmt)
+        @staticmethod
+        def _stmt(cls_type: type[ast.stmt]) -> str:
+            return f"stmt:{cls_type.__name__}"
+
+    assert KindTag.project_type(ast.Return) == "ret:Return"
+    assert KindTag.project_type(ast.Pass) == "stmt:Pass"

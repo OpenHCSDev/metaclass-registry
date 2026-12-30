@@ -1,4 +1,4 @@
-"""Class-owned handlers, composed along the value's C3 MRO."""
+"""Class-owned handlers and functional projections, composed along the value's C3 MRO."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ class ResolvedHandlers:
         # Select effective declarations once, including unannotated overrides
         # which suppress an inherited handler. Keep names rather than bound
         # methods: each invocation still borrows its own instance's behavior.
-        methods: dict[str, Any] = {}
+        methods: dict[str, object] = {}
         for ancestor in self.owner.__mro__:
             for name, method in own_namespace(ancestor).items():
                 methods.setdefault(name, method)
@@ -70,12 +70,14 @@ class MroDispatch:
     _handler_declarations = _HandlerDeclarations()
     _resolved: ClassVar[ResolvedHandlers]
     _handler_names: ClassVar[dict[type, tuple[str, ...]]]
+    _primary_handlers: ClassVar[dict[type, Callable[..., Any]]]
     DISCARD: ClassVar[object] = object()
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
+    def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
         cls._resolved = ResolvedHandlers(cls)
         cls._handler_names = {}
+        cls._primary_handlers = {}
 
     @classmethod
     def handler_names_for(cls, value_type: type) -> Iterator[str]:
@@ -103,15 +105,58 @@ class MroDispatch:
 
     @classmethod
     def handler_for(cls, value_type: type) -> Callable[..., Any]:
-        """The most specific class-level handler declared for ``value_type``."""
-        handler: Callable[..., Any] = getattr(cls, next(cls.handler_names_for(value_type)))
-        return handler
+        """The most specific class-level handler declared for ``value_type`` (memoized)."""
+        cache = cls._primary_handlers
+        try:
+            return cache[value_type]
+        except KeyError:
+            names = cls.resolved_handler_names(value_type)
+            if not names:
+                raise StopIteration(
+                    f"{cls.__qualname__} declares no @handles(...) handler "
+                    f"for {value_type.__qualname__}"
+                )
+            handler: Callable[..., Any] = getattr(cls, names[0])
+            cache[value_type] = handler
+            return handler
 
-    def handlers_for(self, value: Any) -> Iterator[Callable[..., Any]]:
+    @classmethod
+    def project(cls, value: object, *args: object, **kwargs: object) -> Any:
+        """Project ``value`` through its most specific class-level ``@handles`` handler."""
+        return cls.project_type(type(value), *args, _subject=value, **kwargs)
+
+    @classmethod
+    def project_type(
+        cls,
+        value_type: type,
+        *args: object,
+        _subject: object = ...,
+        **kwargs: object,
+    ) -> Any:
+        """Project ``value_type`` (or ``_subject``) through its primary ``@handles`` handler."""
+        try:
+            handler = cls.handler_for(value_type)
+        except StopIteration as exc:
+            raise LookupError(str(exc)) from None
+        target = value_type if _subject is ... else _subject
+        return handler(target, *args, **kwargs)
+
+    def project_bound(self, value: object, *args: object, **kwargs: object) -> Any:
+        """Project ``value`` through this consumer instance's primary ``@handles`` handler."""
+        try:
+            handler = next(self.handlers_for(value))
+        except StopIteration:
+            raise LookupError(
+                f"{type(self).__qualname__} declares no @handles(...) handler "
+                f"for {type(value).__qualname__}"
+            ) from None
+        return handler(value, *args, **kwargs)
+
+    def handlers_for(self, value: object) -> Iterator[Callable[..., Any]]:
         for name in self.handler_names_for(type(value)):
             yield getattr(self, name)
 
-    async def dispatch(self, value: Value, *args: Any, **kwargs: Any) -> Value | None:
+    async def dispatch(self, value: Value, *args: object, **kwargs: object) -> Value | None:
         handlers = tuple(self.handlers_for(value))
         if not handlers:
             return value
@@ -121,8 +166,8 @@ class MroDispatch:
         self,
         value: Value,
         handlers: Iterable[Handler],
-        *args: Any,
-        **kwargs: Any,
+        *args: object,
+        **kwargs: object,
     ) -> Value | None:
         """Consume the selected declarations inside the consumer's resource lifetime."""
         for handler in handlers:
@@ -132,7 +177,7 @@ class MroDispatch:
             value = self.replace_value(value, replacement)
         return value
 
-    def dispatch_sync(self, value: Value, *args: Any, **kwargs: Any) -> Value | None:
+    def dispatch_sync(self, value: Value, *args: object, **kwargs: object) -> Value | None:
         """Consume saved presentation facts without introducing an event loop."""
         return self.consume_handlers_sync(value, self.handlers_for(value), *args, **kwargs)
 
@@ -140,8 +185,8 @@ class MroDispatch:
         self,
         value: Value,
         handlers: Iterable[Handler],
-        *args: Any,
-        **kwargs: Any,
+        *args: object,
+        **kwargs: object,
     ) -> Value | None:
         for handler in handlers:
             replacement = handler(value, *args, **kwargs)
@@ -161,6 +206,7 @@ class MroDispatch:
 
 MroDispatch._resolved = ResolvedHandlers(MroDispatch)
 MroDispatch._handler_names = {}
+MroDispatch._primary_handlers = {}
 
 
 class ProjectedMroMeta(type):
