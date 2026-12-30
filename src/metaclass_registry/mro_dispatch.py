@@ -51,6 +51,48 @@ class ResolvedHandlers:
         )
 
 
+from types import MethodType
+from typing import Generic, ParamSpec, TypeVar
+
+_P = ParamSpec("_P")
+_R_co = TypeVar("_R_co", covariant=True)
+
+
+def _own_annotation_names(cls: type) -> frozenset[str]:
+    ann = cls.__dict__.get("__annotations__")
+    if isinstance(ann, dict):
+        return frozenset(ann)
+    if "__annotate_func__" in cls.__dict__ and cls.__dict__["__annotate_func__"] is not None:
+        return frozenset(cls.__annotations__)
+    return frozenset()
+
+
+class _UnshadowedClassMethod(Generic[_P, _R_co]):
+    """Classmethod descriptor that yields AttributeError when a descendant @dataclass declares an un-defaulted field of the same name."""
+
+    def __init__(self, fn: Callable[..., _R_co]) -> None:
+        self._fn = fn
+        self._name = fn.__name__
+        self._root_owner: type = object
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._name = name
+        self._root_owner = owner
+
+    def __get__(self, instance: object, owner: type | None = None) -> Callable[_P, _R_co]:
+        target = type(instance) if owner is None else owner
+        if instance is None:
+            for cls in target.__mro__:
+                if cls is self._root_owner:
+                    break
+                if self._name in cls.__dict__:
+                    break
+                if self._name in _own_annotation_names(cls):
+                    raise AttributeError(self._name)
+        bound: Callable[_P, _R_co] = MethodType(self._fn, target)
+        return bound
+
+
 class _HandlerDeclarations:
     """Resolve effective @handles declarations lazily, once per consumer class."""
 
@@ -79,12 +121,12 @@ class MroDispatch:
         cls._handler_names = {}
         cls._primary_handlers = {}
 
-    @classmethod
+    @_UnshadowedClassMethod
     def handler_names_for(cls, value_type: type) -> Iterator[str]:
         """Resolve a declaration directly; instance dispatch uses the same lookup."""
         return iter(cls.resolved_handler_names(value_type))
 
-    @classmethod
+    @_UnshadowedClassMethod
     def resolved_handler_names(cls, value_type: type) -> tuple[str, ...]:
         """The handlers this consumer declares for a value type, most specific first.
 
@@ -103,7 +145,7 @@ class MroDispatch:
             )
             return names
 
-    @classmethod
+    @_UnshadowedClassMethod
     def handler_for(cls, value_type: type) -> Callable[..., Any]:
         """The most specific class-level handler declared for ``value_type`` (memoized)."""
         cache = cls._primary_handlers
@@ -120,12 +162,12 @@ class MroDispatch:
             cache[value_type] = handler
             return handler
 
-    @classmethod
+    @_UnshadowedClassMethod
     def project(cls, value: object, *args: object, **kwargs: object) -> Any:
         """Project ``value`` through its most specific class-level ``@handles`` handler."""
         return cls.project_type(type(value), *args, _subject=value, **kwargs)
 
-    @classmethod
+    @_UnshadowedClassMethod
     def project_type(
         cls,
         value_type: type,

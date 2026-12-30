@@ -325,3 +325,28 @@ def test_project_stateless_type_and_bound_c3_handlers() -> None:
 
     assert KindTag.project_type(ast.Return) == "ret:Return"
     assert KindTag.project_type(ast.Pass) == "stmt:Pass"
+
+
+def test_mro_dispatch_classmethods_do_not_poison_descendant_dataclass_fields() -> None:
+    from dataclasses import MISSING, dataclass, fields
+
+    class ScopeBase(MroDispatch):
+        __slots__ = ()
+
+    @dataclass(frozen=True, slots=True)
+    class ProjectScope(ScopeBase):
+        project: str
+
+    class ThreadOwned(ScopeBase):
+        __slots__ = ()
+        thread: str
+
+    @dataclass(frozen=True, slots=True)
+    class ThreadScope(ThreadOwned):
+        project: str
+        thread: str
+
+    assert [f.default for f in fields(ProjectScope)] == [MISSING]
+    assert [f.default for f in fields(ThreadScope)] == [MISSING, MISSING]
+    item = ThreadScope(project="openhcs", thread="main")
+    assert (item.project, item.thread) == ("openhcs", "main")
