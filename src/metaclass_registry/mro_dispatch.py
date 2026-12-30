@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from functools import cached_property
-from typing import Any, ClassVar, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from metaclass_registry.own_declarations import own_namespace
 
@@ -49,9 +49,6 @@ class ResolvedHandlers:
             for name, method in methods.items()
             if (classes := getattr(method, "__handled_classes__", ()))
         )
-
-
-from typing import TYPE_CHECKING
 
 
 def _own_annotation_names(cls: type) -> frozenset[str]:
