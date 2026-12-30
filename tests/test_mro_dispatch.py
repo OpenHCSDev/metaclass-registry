@@ -362,17 +362,35 @@ def test_mro_dispatch_methods_yield_to_subclass_dataclass_field_annotations() ->
     else:
         raise AssertionError("ProjectScope() unexpectedly defaulted `project` to MroDispatch.project")
 
-    pep649_ns: dict[str, object] = {"dataclass": dataclass, "MroDispatch": MroDispatch}
+    import sys
+
+    future_ns: dict[str, object] = {"dataclass": dataclass, "MroDispatch": MroDispatch}
     exec(
-        """
+        """from __future__ import annotations
+@dataclass(frozen=True, slots=True)
+class FutureThreadScope(MroDispatch):
+    project: str
+    thread: str
+    forward_only: UnresolvedForwardType | None = None
+""",
+        future_ns,
+    )
+    future_cls = future_ns["FutureThreadScope"]
+    f_inst = future_cls("ac", "main")  # type: ignore[operator]
+    assert (f_inst.project, f_inst.thread, f_inst.forward_only) == ("ac", "main", None)  # type: ignore[attr-defined]
+
+    if sys.version_info >= (3, 14):
+        pep649_ns: dict[str, object] = {"dataclass": dataclass, "MroDispatch": MroDispatch}
+        exec(
+            """
 @dataclass(frozen=True, slots=True)
 class Pep649ThreadScope(MroDispatch):
     project: str
     thread: str
     forward_only: UnresolvedForwardType | None = None
 """,
-        pep649_ns,
-    )
-    pep649_cls = pep649_ns["Pep649ThreadScope"]
-    inst = pep649_cls("ac", "main")  # type: ignore[operator]
-    assert (inst.project, inst.thread, inst.forward_only) == ("ac", "main", None)  # type: ignore[attr-defined]
+            pep649_ns,
+        )
+        pep649_cls = pep649_ns["Pep649ThreadScope"]
+        inst = pep649_cls("ac", "main")  # type: ignore[operator]
+        assert (inst.project, inst.thread, inst.forward_only) == ("ac", "main", None)  # type: ignore[attr-defined]
