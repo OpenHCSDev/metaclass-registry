@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+import sys
+from collections.abc import Callable, Collection, Iterable, Iterator
 from functools import cached_property
 from typing import Any, ClassVar, TypeVar
+from weakref import WeakKeyDictionary
 
 from metaclass_registry.own_declarations import own_namespace
 
@@ -78,6 +80,21 @@ class MroDispatch:
         cls._resolved = ResolvedHandlers(cls)
         cls._handler_names = {}
         cls._primary_handlers = {}
+        defined = own_namespace(cls)
+        inherited = frozenset(
+            name
+            for base in cls.__bases__
+            for name in _SHADOWED_METHODS.get(base, ())
+            if name not in defined
+        )
+        annotated = frozenset(
+            name
+            for name in _own_annotation_names(cls)
+            if name in _PUBLIC_METHODS and name not in defined
+        )
+        shadowed = inherited | annotated
+        if shadowed:
+            _SHADOWED_METHODS[cls] = shadowed
 
     @classmethod
     def handler_names_for(cls, value_type: type) -> Iterator[str]:
@@ -204,9 +221,65 @@ class MroDispatch:
         return replacement
 
 
+_SHADOWED_METHODS: WeakKeyDictionary[type, frozenset[str]] = WeakKeyDictionary()
+
+if sys.version_info >= (3, 14):
+    import annotationlib
+
+    def _own_annotation_names(cls: type) -> Collection[str]:
+        return annotationlib.get_annotations(
+            cls,
+            format=annotationlib.Format.STRING,
+        )
+
+else:
+    import inspect
+
+    def _own_annotation_names(cls: type) -> Collection[str]:
+        return inspect.get_annotations(cls)
+
+
+# Delegate to an MroDispatch descriptor unless shadowed by a subclass field annotation.
+class _FieldSafeMethodDescriptor:
+    __slots__ = ("_getter", "_name", "__doc__", "__wrapped__")
+
+    def __init__(
+        self,
+        name: str,
+        getter: Callable[[object, type], object],
+        underlying: object,
+    ) -> None:
+        self._name = name
+        self._getter = getter
+        self.__doc__ = getattr(underlying, "__doc__", None)
+        self.__wrapped__ = underlying
+
+    def __get__(self, instance: object, owner: type | None = None) -> object:
+        resolved_owner: type = owner or instance.__class__
+        if self._name in _SHADOWED_METHODS.get(resolved_owner, ()):
+            raise AttributeError(self._name)
+        return self._getter(instance, resolved_owner)
+
+
 MroDispatch._resolved = ResolvedHandlers(MroDispatch)
 MroDispatch._handler_names = {}
 MroDispatch._primary_handlers = {}
+_wrapped_methods: list[str] = []
+for _method_name, _raw_member in tuple(own_namespace(MroDispatch).items()):
+    if not _method_name.startswith("_") and _method_name != "DISCARD":
+        _descr_get = getattr(_raw_member, "__get__", None)
+        if callable(_descr_get):
+            _wrapped_methods.append(_method_name)
+            setattr(
+                MroDispatch,
+                _method_name,
+                _FieldSafeMethodDescriptor(
+                    _method_name,
+                    _descr_get,
+                    getattr(_raw_member, "__func__", _raw_member),
+                ),
+            )
+_PUBLIC_METHODS: frozenset[str] = frozenset(_wrapped_methods)
 
 
 class ProjectedMroMeta(type):
