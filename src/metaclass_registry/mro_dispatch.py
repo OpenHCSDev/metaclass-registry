@@ -51,27 +51,24 @@ class ResolvedHandlers:
         )
 
 
-from types import MethodType
-from typing import Generic, ParamSpec, TypeVar
-
-_P = ParamSpec("_P")
-_R_co = TypeVar("_R_co", covariant=True)
+from typing import TYPE_CHECKING
 
 
 def _own_annotation_names(cls: type) -> frozenset[str]:
-    ann = cls.__dict__.get("__annotations__")
+    ns = own_namespace(cls)
+    ann = ns.get("__annotations__")
     if isinstance(ann, dict):
         return frozenset(ann)
-    if "__annotate_func__" in cls.__dict__ and cls.__dict__["__annotate_func__"] is not None:
+    if callable(ns.get("__annotate_func__")):
         return frozenset(cls.__annotations__)
     return frozenset()
 
 
-class _UnshadowedClassMethod(Generic[_P, _R_co]):
-    """Classmethod descriptor that yields AttributeError when a descendant @dataclass declares an un-defaulted field of the same name."""
+class _UnshadowedClassMethod(classmethod):  # type: ignore[type-arg]
+    """Classmethod descriptor hidden from un-defaulted descendant @dataclass field probing."""
 
-    def __init__(self, fn: Callable[..., _R_co]) -> None:
-        self._fn = fn
+    def __init__(self, fn: Callable[..., object]) -> None:
+        super().__init__(fn)
         self._name = fn.__name__
         self._root_owner: type = object
 
@@ -79,19 +76,24 @@ class _UnshadowedClassMethod(Generic[_P, _R_co]):
         self._name = name
         self._root_owner = owner
 
-    def __get__(self, instance: object, owner: type | None = None) -> Callable[_P, _R_co]:
+    def __get__(self, instance: object, owner: type | None = None) -> Callable[..., object]:
         target = type(instance) if owner is None else owner
         if instance is None:
             for cls in target.__mro__:
                 if cls is self._root_owner:
                     break
-                if self._name in cls.__dict__:
+                if self._name in own_namespace(cls):
                     break
                 if self._name in _own_annotation_names(cls):
                     raise AttributeError(self._name)
-        bound: Callable[_P, _R_co] = MethodType(self._fn, target)
+        bound: Callable[..., object] = super().__get__(instance, target)
         return bound
 
+
+if TYPE_CHECKING:
+    _unshadowed_classmethod = classmethod
+else:
+    _unshadowed_classmethod = _UnshadowedClassMethod
 
 class _HandlerDeclarations:
     """Resolve effective @handles declarations lazily, once per consumer class."""
@@ -121,12 +123,12 @@ class MroDispatch:
         cls._handler_names = {}
         cls._primary_handlers = {}
 
-    @_UnshadowedClassMethod
+    @_unshadowed_classmethod
     def handler_names_for(cls, value_type: type) -> Iterator[str]:
         """Resolve a declaration directly; instance dispatch uses the same lookup."""
         return iter(cls.resolved_handler_names(value_type))
 
-    @_UnshadowedClassMethod
+    @_unshadowed_classmethod
     def resolved_handler_names(cls, value_type: type) -> tuple[str, ...]:
         """The handlers this consumer declares for a value type, most specific first.
 
@@ -145,7 +147,7 @@ class MroDispatch:
             )
             return names
 
-    @_UnshadowedClassMethod
+    @_unshadowed_classmethod
     def handler_for(cls, value_type: type) -> Callable[..., Any]:
         """The most specific class-level handler declared for ``value_type`` (memoized)."""
         cache = cls._primary_handlers
@@ -162,12 +164,12 @@ class MroDispatch:
             cache[value_type] = handler
             return handler
 
-    @_UnshadowedClassMethod
+    @_unshadowed_classmethod
     def project(cls, value: object, *args: object, **kwargs: object) -> Any:
         """Project ``value`` through its most specific class-level ``@handles`` handler."""
         return cls.project_type(type(value), *args, _subject=value, **kwargs)
 
-    @_UnshadowedClassMethod
+    @_unshadowed_classmethod
     def project_type(
         cls,
         value_type: type,
