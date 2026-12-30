@@ -40,7 +40,7 @@ class ResolvedHandlers:
         # Select effective declarations once, including unannotated overrides
         # which suppress an inherited handler. Keep names rather than bound
         # methods: each invocation still borrows its own instance's behavior.
-        methods: dict[str, Any] = {}
+        methods: dict[str, object] = {}
         for ancestor in self.owner.__mro__:
             for name, method in own_namespace(ancestor).items():
                 methods.setdefault(name, method)
@@ -73,7 +73,7 @@ class MroDispatch:
     _primary_handlers: ClassVar[dict[type, Callable[..., Any]]]
     DISCARD: ClassVar[object] = object()
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
+    def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
         cls._resolved = ResolvedHandlers(cls)
         cls._handler_names = {}
@@ -152,11 +152,11 @@ class MroDispatch:
             ) from None
         return handler(value, *args, **kwargs)
 
-    def handlers_for(self, value: Any) -> Iterator[Callable[..., Any]]:
+    def handlers_for(self, value: object) -> Iterator[Callable[..., Any]]:
         for name in self.handler_names_for(type(value)):
             yield getattr(self, name)
 
-    async def dispatch(self, value: Value, *args: Any, **kwargs: Any) -> Value | None:
+    async def dispatch(self, value: Value, *args: object, **kwargs: object) -> Value | None:
         handlers = tuple(self.handlers_for(value))
         if not handlers:
             return value
@@ -166,8 +166,8 @@ class MroDispatch:
         self,
         value: Value,
         handlers: Iterable[Handler],
-        *args: Any,
-        **kwargs: Any,
+        *args: object,
+        **kwargs: object,
     ) -> Value | None:
         """Consume the selected declarations inside the consumer's resource lifetime."""
         for handler in handlers:
@@ -177,7 +177,7 @@ class MroDispatch:
             value = self.replace_value(value, replacement)
         return value
 
-    def dispatch_sync(self, value: Value, *args: Any, **kwargs: Any) -> Value | None:
+    def dispatch_sync(self, value: Value, *args: object, **kwargs: object) -> Value | None:
         """Consume saved presentation facts without introducing an event loop."""
         return self.consume_handlers_sync(value, self.handlers_for(value), *args, **kwargs)
 
@@ -185,8 +185,8 @@ class MroDispatch:
         self,
         value: Value,
         handlers: Iterable[Handler],
-        *args: Any,
-        **kwargs: Any,
+        *args: object,
+        **kwargs: object,
     ) -> Value | None:
         for handler in handlers:
             replacement = handler(value, *args, **kwargs)
