@@ -325,3 +325,54 @@ def test_project_stateless_type_and_bound_c3_handlers() -> None:
 
     assert KindTag.project_type(ast.Return) == "ret:Return"
     assert KindTag.project_type(ast.Pass) == "stmt:Pass"
+
+
+def test_mro_dispatch_methods_yield_to_subclass_dataclass_field_annotations() -> None:
+    """Subclass @dataclass fields named after MroDispatch methods (e.g. `project`, `dispatch`) must not inherit bound methods as defaults."""
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True, slots=True)
+    class ProjectScope(MroDispatch):
+        project: str
+
+    @dataclass(frozen=True, slots=True)
+    class ThreadScope(ProjectScope):
+        thread: str
+
+    @dataclass(frozen=True)
+    class UnslottedDispatchRecord(MroDispatch):
+        project: str
+        dispatch: str
+
+    proj = ProjectScope("openhcs")
+    thr = ThreadScope("openhcs", "worker-1")
+    rec = UnslottedDispatchRecord("pm", "sync")
+    assert (proj.project, thr.project, thr.thread, rec.project, rec.dispatch) == (
+        "openhcs",
+        "openhcs",
+        "worker-1",
+        "pm",
+        "sync",
+    )
+
+    try:
+        ProjectScope()  # type: ignore[call-arg]
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("ProjectScope() unexpectedly defaulted `project` to MroDispatch.project")
+
+    pep649_ns: dict[str, object] = {"dataclass": dataclass, "MroDispatch": MroDispatch}
+    exec(
+        """
+@dataclass(frozen=True, slots=True)
+class Pep649ThreadScope(MroDispatch):
+    project: str
+    thread: str
+    forward_only: UnresolvedForwardType | None = None
+""",
+        pep649_ns,
+    )
+    pep649_cls = pep649_ns["Pep649ThreadScope"]
+    inst = pep649_cls("ac", "main")  # type: ignore[operator]
+    assert (inst.project, inst.thread, inst.forward_only) == ("ac", "main", None)  # type: ignore[attr-defined]
