@@ -1,4 +1,4 @@
-"""Class-owned handlers, composed along the value's C3 MRO."""
+"""Class-owned handlers and functional projections, composed along the value's C3 MRO."""
 
 from __future__ import annotations
 
@@ -70,12 +70,14 @@ class MroDispatch:
     _handler_declarations = _HandlerDeclarations()
     _resolved: ClassVar[ResolvedHandlers]
     _handler_names: ClassVar[dict[type, tuple[str, ...]]]
+    _primary_handlers: ClassVar[dict[type, Callable[..., Any]]]
     DISCARD: ClassVar[object] = object()
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         cls._resolved = ResolvedHandlers(cls)
         cls._handler_names = {}
+        cls._primary_handlers = {}
 
     @classmethod
     def handler_names_for(cls, value_type: type) -> Iterator[str]:
@@ -103,9 +105,52 @@ class MroDispatch:
 
     @classmethod
     def handler_for(cls, value_type: type) -> Callable[..., Any]:
-        """The most specific class-level handler declared for ``value_type``."""
-        handler: Callable[..., Any] = getattr(cls, next(cls.handler_names_for(value_type)))
-        return handler
+        """The most specific class-level handler declared for ``value_type`` (memoized)."""
+        cache = cls._primary_handlers
+        try:
+            return cache[value_type]
+        except KeyError:
+            names = cls.resolved_handler_names(value_type)
+            if not names:
+                raise StopIteration(
+                    f"{cls.__qualname__} declares no @handles(...) handler "
+                    f"for {value_type.__qualname__}"
+                )
+            handler: Callable[..., Any] = getattr(cls, names[0])
+            cache[value_type] = handler
+            return handler
+
+    @classmethod
+    def project(cls, value: object, *args: object, **kwargs: object) -> Any:
+        """Project ``value`` through its most specific class-level ``@handles`` handler."""
+        return cls.project_type(type(value), *args, _subject=value, **kwargs)
+
+    @classmethod
+    def project_type(
+        cls,
+        value_type: type,
+        *args: object,
+        _subject: object = ...,
+        **kwargs: object,
+    ) -> Any:
+        """Project ``value_type`` (or ``_subject``) through its primary ``@handles`` handler."""
+        try:
+            handler = cls.handler_for(value_type)
+        except StopIteration as exc:
+            raise LookupError(str(exc)) from None
+        target = value_type if _subject is ... else _subject
+        return handler(target, *args, **kwargs)
+
+    def project_bound(self, value: object, *args: object, **kwargs: object) -> Any:
+        """Project ``value`` through this consumer instance's primary ``@handles`` handler."""
+        try:
+            handler = next(self.handlers_for(value))
+        except StopIteration:
+            raise LookupError(
+                f"{type(self).__qualname__} declares no @handles(...) handler "
+                f"for {type(value).__qualname__}"
+            ) from None
+        return handler(value, *args, **kwargs)
 
     def handlers_for(self, value: Any) -> Iterator[Callable[..., Any]]:
         for name in self.handler_names_for(type(value)):
@@ -161,6 +206,7 @@ class MroDispatch:
 
 MroDispatch._resolved = ResolvedHandlers(MroDispatch)
 MroDispatch._handler_names = {}
+MroDispatch._primary_handlers = {}
 
 
 class ProjectedMroMeta(type):
