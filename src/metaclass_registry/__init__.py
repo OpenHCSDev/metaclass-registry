@@ -5,7 +5,7 @@ This package provides a generic metaclass infrastructure for automatic plugin
 registration with lazy discovery, caching, and zero boilerplate.
 """
 
-__version__ = "0.5.4"
+__version__ = "0.5.5"
 
 from .abstract_hooks import AbstractHooksMeta
 from .cache import RegistryCacheManager

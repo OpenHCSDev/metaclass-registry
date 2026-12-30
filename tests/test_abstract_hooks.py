@@ -32,3 +32,30 @@ def test_a_resolved_hook_builds_and_isinstance_stays_plain() -> None:
     assert Answered().answer() == 1
     assert type(Contract) is AbstractHooksMeta
     assert isinstance(Answered(), Hook)
+
+
+
+def test_family_member_capability_mixin_owns_member_or_default() -> None:
+    from typing_extensions import Self
+    from metaclass_registry.declared_family import DeclaredFamily, FamilyMember
+
+    class DefaultCapability:
+        """Selects fallback member."""
+
+    class DefaultedLookupMixin(FamilyMember):
+        @classmethod
+        def resolve_or_fallback(cls, raw_name: object) -> type[Self]:
+            return cls.member_or_default(raw_name, DefaultCapability)
+
+    class CodecRule(DefaultedLookupMixin, DeclaredFamily, affix="CodecRule"):
+        pass
+
+    class StrictCodecRule(CodecRule):
+        pass
+
+    class FallbackCodecRule(DefaultCapability, CodecRule):
+        pass
+
+    assert CodecRule.resolve_or_fallback("strict") is StrictCodecRule
+    assert CodecRule.resolve_or_fallback("unrecognized") is FallbackCodecRule
+    assert FallbackCodecRule.root_member() is FallbackCodecRule
