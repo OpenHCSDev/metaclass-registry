@@ -57,3 +57,35 @@ def test_declared_family_and_class_fact_round_trip() -> None:
 
     with pytest.raises(UnknownFamilyMember):
         ProbeAction.member_named("nonexistent")
+
+
+def test_root_member_preserves_registered_branch_order_across_subclass_overrides() -> None:
+    class Reading(RegisteredFamily, affix="Reading", declared_name=None):
+        pass
+
+    class IntermediateReading(Reading, declared_name=None):
+        pass
+
+    class FirstReading(IntermediateReading):
+        pass
+
+    class SecondReading(IntermediateReading):
+        pass
+
+    class CustomSecondReading(SecondReading):
+        pass
+
+    class CustomFirstReading(FirstReading):
+        pass
+
+    assert FirstReading.root_member() is FirstReading
+    assert SecondReading.root_member() is SecondReading
+    assert CustomSecondReading.root_member() is SecondReading
+    assert CustomFirstReading.root_member() is FirstReading
+    assert (
+        CustomFirstReading.root_member().declared_position()
+        < CustomSecondReading.root_member().declared_position()
+    )
+    for unregistered in (Reading, IntermediateReading):
+        with pytest.raises(TypeError):
+            unregistered.root_member()
