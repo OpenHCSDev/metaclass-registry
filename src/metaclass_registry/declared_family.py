@@ -391,6 +391,16 @@ class DeclaredFamily(FamilyMember, metaclass=FamilyMeta):
         root = cls.family_root
         return root.members_with(root).index(cls)
 
+    @classmethod
+    def root_member(cls: type[_FamilyT]) -> type[_FamilyT]:
+        """The highest registered member of this family in ``cls``'s MRO."""
+        root = cls.family_root
+        members = root.members_with(root)
+        for base in reversed(cls.__mro__):
+            if base in members:
+                return cast(type[_FamilyT], base)
+        raise TypeError(f"{cls.__name__} is not a registered {root.__name__} member")
+
 
 class AcquiredMembers(FamilyMember):
     """Name lookup uses the scope already acquired by its declaration owner."""
