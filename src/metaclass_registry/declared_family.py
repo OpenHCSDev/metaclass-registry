@@ -26,7 +26,7 @@ from metaclass_registry.mro_dispatch import (
 )
 
 _S = TypeVar("_S")
-_FamilyT = TypeVar("_FamilyT", bound="DeclaredFamily")
+_FamilyT = TypeVar("_FamilyT", bound="FamilyMember")
 _RegisteredT = TypeVar("_RegisteredT", bound="RegisteredFamily")
 
 _WORDS_ACRONYM = re.compile(r"([A-Z]+)([A-Z][a-z])")
@@ -205,6 +205,117 @@ class FamilyMember(ABC):
             and cls._members == (cls,)
         )
 
+    @classmethod
+    def selection_key(cls) -> Hashable:
+        """The declaration's unique selector at its external boundary."""
+        return cls.declared_name
+
+    @classmethod
+    def display_label(cls) -> str:
+        """Human-readable label derived from the wire name; override per member when it differs."""
+        return cls.declared_name.replace("_", " ").replace("-", " ").title()
+
+    @classmethod
+    def compact_name(cls) -> str:
+        """Compact name for model-facing formatting: declared name, or class name if unnamed."""
+        return cls.declared_name or cls.__name__
+
+    @classmethod
+    def _named_member(cls, name: object) -> type[DeclaredFamily]:
+        registry = cast(dict[object, type[DeclaredFamily]], cls.__registry__)
+        if isinstance(registry, dict) and isinstance(name, Hashable):
+            if dict.__contains__(registry, name):
+                return dict[object, type[DeclaredFamily]].__getitem__(registry, name)
+        return registry[name]
+
+    @classmethod
+    def acquire_declarations(cls) -> None:
+        """Acquire through this family's declaration owner before taking its store lock."""
+        cls._member_declarations()
+
+    @classmethod
+    def recorded_member(cls: type[_FamilyT], name: object) -> type[_FamilyT]:
+        """The member a stored or wire name selects; only a declared name selects one."""
+        return cls.member_named(name)
+
+    @classmethod
+    def member_named(cls: type[_FamilyT], name: object) -> type[_FamilyT]:
+        # Acquire through the name's declaration owner before lookup: a producer's own
+        # errors must not be misreported as an unknown member.
+        cls._acquire_named_declarations(name)
+        try:
+            member = cls._named_member(name)
+        except (KeyError, TypeError):
+            raise UnknownFamilyMember(f"Unknown {cls.__name__} name: {name!r}") from None
+        if not issubclass(member, cls):
+            raise UnknownFamilyMember(f"{name!r} is not a member of {cls.__name__}")
+        return cast(type[_FamilyT], member)
+
+    @classmethod
+    def member_or_default(cls: type[_FamilyT], name: object, capability: type) -> type[_FamilyT]:
+        """An absent or unknown external name selects one declared default member."""
+        try:
+            return cls.member_named(name)
+        except UnknownFamilyMember:
+            (member,) = cls.members_with(capability)
+            return member
+
+    @classmethod
+    def member_selected(cls: type[_FamilyT], selector: Hashable) -> type[_FamilyT]:
+        """Resolve an external selector through the original member declarations."""
+        for member in cls.members_with(cls):
+            if member.selection_key() == selector:
+                return member
+        raise UnknownFamilyMember(f"Unknown {cls.__name__} selector: {selector!r}")
+
+    @classmethod
+    def names(cls) -> tuple[str, ...]:
+        return tuple(member.declared_name for member in cls.members_with(cls))
+
+    @classmethod
+    def sql_choices(cls) -> str:
+        """The members' names as an SQL ``IN`` list, derived from the declarations.
+
+        SQL IN is an unordered set: stored schema text must not depend on import order."""
+        return (
+            "("
+            + ",".join(sorted("'" + name.replace("'", "''") + "'" for name in cls.names()))
+            + ")"
+        )
+
+    @ClassFact
+    @staticmethod
+    def _capability_members(
+        cls: type[FamilyMember],
+    ) -> dict[type, tuple[type[DeclaredFamily], ...]]:
+        """Each capability's members of this class, filled as capabilities are asked for and
+        dropped with the declarations they were derived from."""
+        return {}
+
+    @classmethod
+    def members_with(cls: type[_FamilyT], capability: type) -> tuple[type[_FamilyT], ...]:
+        views = cls._capability_members
+        if capability not in views:
+            views[capability] = tuple(
+                member for member in cls._members if issubclass(member, capability)
+            )
+        return cast(tuple[type[_FamilyT], ...], views[capability])
+
+    @classmethod
+    def declared_position(cls) -> int:
+        root = cls.family_root
+        return root.members_with(root).index(cls)
+
+    @classmethod
+    def root_member(cls: type[_FamilyT]) -> type[_FamilyT]:
+        """The highest registered member of this family in ``cls``'s MRO."""
+        root = cls.family_root
+        members = root.members_with(root)
+        for base in reversed(cls.__mro__):
+            if base in members:
+                return cast(type[_FamilyT], base)
+        raise TypeError(f"{cls.__name__} is not a registered {root.__name__} member")
+
 
 class DeclaredFamily(FamilyMember, metaclass=FamilyMeta):
     """A family root owns one registry; names and capability views derive from members.
@@ -241,21 +352,6 @@ class DeclaredFamily(FamilyMember, metaclass=FamilyMeta):
         Declarations.changed()
 
     @classmethod
-    def selection_key(cls) -> Hashable:
-        """The declaration's unique selector at its external boundary."""
-        return cls.declared_name
-
-    @classmethod
-    def display_label(cls) -> str:
-        """Human-readable label derived from the wire name; override per member when it differs."""
-        return cls.declared_name.replace("_", " ").replace("-", " ").title()
-
-    @classmethod
-    def compact_name(cls) -> str:
-        """Compact name for model-facing formatting: declared name, or class name if unnamed."""
-        return cls.declared_name or cls.__name__
-
-    @classmethod
     def validate_selection(cls, members: Iterable[type[DeclaredFamily]]) -> None:
         """Named declarations use the registry's existing duplicate-name check."""
 
@@ -274,40 +370,6 @@ class DeclaredFamily(FamilyMember, metaclass=FamilyMeta):
         """Ordinary families may group several declarations in one module."""
 
     @classmethod
-    def _named_member(cls, name: object) -> type[DeclaredFamily]:
-        registry = cast(dict[object, type[DeclaredFamily]], cls.__registry__)
-        if (
-            isinstance(registry, dict)
-            and isinstance(name, Hashable)
-            and dict.__contains__(registry, name)
-        ):
-            return dict[object, type[DeclaredFamily]].__getitem__(registry, name)
-        return registry[name]
-
-    @classmethod
-    def acquire_declarations(cls) -> None:
-        """Acquire through this family's declaration owner before taking its store lock."""
-        cls._member_declarations()
-
-    @classmethod
-    def recorded_member(cls: type[_FamilyT], name: object) -> type[_FamilyT]:
-        """The member a stored or wire name selects; only a declared name selects one."""
-        return cls.member_named(name)
-
-    @classmethod
-    def member_named(cls: type[_FamilyT], name: object) -> type[_FamilyT]:
-        # Acquire through the name's declaration owner before lookup: a producer's own
-        # errors must not be misreported as an unknown member.
-        cls._acquire_named_declarations(name)
-        try:
-            member = cls._named_member(name)
-        except (KeyError, TypeError):
-            raise UnknownFamilyMember(f"Unknown {cls.__name__} name: {name!r}") from None
-        if not issubclass(member, cls):
-            raise UnknownFamilyMember(f"{name!r} is not a member of {cls.__name__}")
-        return cast(type[_FamilyT], member)
-
-    @classmethod
     def serving(cls: type[_FamilyT], request: DeclaredFamily) -> _FamilyT:
         """This capability's member for the request's wire name, carrying the request's
         fields: what the wire round trip decodes, without the wire. Looking the name up
@@ -318,38 +380,6 @@ class DeclaredFamily(FamilyMember, metaclass=FamilyMeta):
         member = cls.member_named(request.selection_key())
         return member(
             **{entry.name: getattr(request, entry.name) for entry in fields(request) if entry.init}
-        )
-
-    @classmethod
-    def member_or_default(cls: type[_FamilyT], name: object, capability: type) -> type[_FamilyT]:
-        """An absent or unknown external name selects one declared default member."""
-        try:
-            return cls.member_named(name)
-        except UnknownFamilyMember:
-            (member,) = cls.members_with(capability)
-            return member
-
-    @classmethod
-    def member_selected(cls: type[_FamilyT], selector: Hashable) -> type[_FamilyT]:
-        """Resolve an external selector through the original member declarations."""
-        for member in cls.members_with(cls):
-            if member.selection_key() == selector:
-                return member
-        raise UnknownFamilyMember(f"Unknown {cls.__name__} selector: {selector!r}")
-
-    @classmethod
-    def names(cls) -> tuple[str, ...]:
-        return tuple(member.declared_name for member in cls.members_with(cls))
-
-    @classmethod
-    def sql_choices(cls) -> str:
-        """The members' names as an SQL ``IN`` list, derived from the declarations.
-
-        SQL IN is an unordered set: stored schema text must not depend on import order."""
-        return (
-            "("
-            + ",".join(sorted("'" + name.replace("'", "''") + "'" for name in cls.names()))
-            + ")"
         )
 
     @classmethod
@@ -367,39 +397,6 @@ class DeclaredFamily(FamilyMember, metaclass=FamilyMeta):
         for module in pkgutil.walk_packages(package.__path__, package.__name__ + "."):
             if not module.ispkg:
                 import_module_preserving_root_logging(module.name)
-
-    @ClassFact
-    @staticmethod
-    def _capability_members(
-        cls: type[DeclaredFamily],
-    ) -> dict[type, tuple[type[DeclaredFamily], ...]]:
-        """Each capability's members of this class, filled as capabilities are asked for and
-        dropped with the declarations they were derived from."""
-        return {}
-
-    @classmethod
-    def members_with(cls: type[_FamilyT], capability: type) -> tuple[type[_FamilyT], ...]:
-        views = cls._capability_members
-        if capability not in views:
-            views[capability] = tuple(
-                member for member in cls._members if issubclass(member, capability)
-            )
-        return cast(tuple[type[_FamilyT], ...], views[capability])
-
-    @classmethod
-    def declared_position(cls) -> int:
-        root = cls.family_root
-        return root.members_with(root).index(cls)
-
-    @classmethod
-    def root_member(cls: type[_FamilyT]) -> type[_FamilyT]:
-        """The highest registered member of this family in ``cls``'s MRO."""
-        root = cls.family_root
-        members = root.members_with(root)
-        for base in reversed(cls.__mro__):
-            if base in members:
-                return cast(type[_FamilyT], base)
-        raise TypeError(f"{cls.__name__} is not a registered {root.__name__} member")
 
 
 class AcquiredMembers(FamilyMember):
