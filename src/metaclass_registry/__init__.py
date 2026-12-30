@@ -5,7 +5,7 @@ This package provides a generic metaclass infrastructure for automatic plugin
 registration with lazy discovery, caching, and zero boilerplate.
 """
 
-__version__ = "0.5.5"
+__version__ = "0.5.6"
 
 from .abstract_hooks import AbstractHooksMeta
 from .cache import RegistryCacheManager
@@ -38,7 +38,7 @@ from .exceptions import (
     DuplicateRegistryKeyError,
     RegistryError,
 )
-from .mro_dispatch import MroDispatch, handles
+from .mro_dispatch import MroDispatch, ProjectedMroMeta, handles
 
 __all__ = [
     "AbstractHooksMeta",
@@ -67,6 +67,7 @@ __all__ = [
     "RegistryCacheManager",
     # MRO dispatch
     "MroDispatch",
+    "ProjectedMroMeta",
     "handles",
     # Exceptions
     "RegistryError",
